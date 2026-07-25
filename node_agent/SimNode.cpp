@@ -1,4 +1,5 @@
 #include "SimNode.h"
+#include <helpers/AdvertDataHelpers.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -191,10 +192,18 @@ void SimNode::onAdvertRecv(mesh::Packet* /*packet*/, const mesh::Identity& id,
         // Pre-compute ECDH shared secret.
         self_id.calcSharedSecret(existing->shared_secret, id);
     }
-    // Update name from app_data (treated as a null-terminated string).
+    // Decode with AdvertDataParser rather than reading app_data as a bare string, so
+    // the flags byte, advert type, and optional lat/lon are interpreted the way every
+    // real node interprets them. Invalid app_data leaves the existing name alone
+    // instead of adopting whatever bytes happened to be there.
     if (app_data && app_data_len > 0) {
-        existing->name = std::string((const char*)app_data,
-                                     strnlen((const char*)app_data, app_data_len));
+        AdvertDataParser parsed(app_data, app_data_len);
+        if (parsed.isValid()) {
+            if (parsed.hasName()) existing->name = parsed.getName();
+        } else {
+            emitLog("advert app_data invalid (len=%u flags=0x%02X), keeping prior name",
+                    (unsigned)app_data_len, app_data[0]);
+        }
     }
 
     char pub_hex[PUB_KEY_SIZE * 2 + 1];
@@ -342,14 +351,38 @@ void RoomServerNode::onPeerDataRecv(mesh::Packet* packet, uint8_t type,
     }
 }
 
+uint8_t SimNode::advertType() const {
+    return _is_relay ? ADV_TYPE_REPEATER : ADV_TYPE_CHAT;
+}
+
+uint8_t RoomServerNode::advertType() const {
+    return ADV_TYPE_ROOM;
+}
+
 void SimNode::broadcastAdvert(const std::string& name) {
+    // Encode via AdvertDataBuilder so the app_data matches what real MeshCore nodes
+    // emit: a flags byte carrying the advert type and the has-name bit, then the
+    // optional fields, then the name.
+    //
+    // This used to write a bare NUL-terminated name with no flags byte. Real firmware
+    // does not accept that: AdvertDataParser reads app_data[0] as flags, advances past
+    // whatever optional fields those bits declare, and only sets _valid when
+    // app_data_len is at least that far. A name like "bob" produced flags 0x62, which
+    // happens to set ADV_FEAT1_MASK and ADV_FEAT2_MASK, so the parser required 5 bytes
+    // and rejected the 4 it got. Some names passed by luck with a garbage advert type
+    // and no name, which is worse than failing consistently.
     uint8_t app_data[MAX_ADVERT_DATA_SIZE];
     size_t  app_len = 0;
-    if (!name.empty()) {
-        app_len = std::min(name.size(), (size_t)MAX_ADVERT_DATA_SIZE - 1);
-        memcpy(app_data, name.data(), app_len);
-        app_data[app_len++] = '\0';
+
+    const uint8_t adv_type = advertType();
+    if (name.empty()) {
+        AdvertDataBuilder builder(adv_type);
+        app_len = builder.encodeTo(app_data);
+    } else {
+        AdvertDataBuilder builder(adv_type, name.c_str());
+        app_len = builder.encodeTo(app_data);
     }
+
     mesh::Packet* pkt = createAdvert(self_id,
                                      app_len ? app_data : nullptr,
                                      app_len);

@@ -28,6 +28,7 @@ class SimNode : public mesh::Mesh {
     bool _is_relay;
 
 protected:
+    virtual uint8_t advertType() const;
     // Contact list and peer-search scratch space — accessible to subclasses.
     std::vector<Contact> _contacts;
     std::vector<int>     _search_results;
@@ -96,6 +97,8 @@ public:
 // ---------------------------------------------------------------------------
 class RoomServerNode : public SimNode {
 protected:
+    uint8_t advertType() const override;
+
     void onPeerDataRecv(mesh::Packet* packet, uint8_t type,
                         int sender_idx, const uint8_t* secret,
                         uint8_t* data, size_t len) override;

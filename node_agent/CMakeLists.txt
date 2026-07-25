@@ -29,6 +29,9 @@ set(MESHCORE_CORE_SOURCES
     ${MESHCORE_SRC}/Utils.cpp
     ${MESHCORE_SRC}/Identity.cpp
     ${MESHCORE_SRC}/helpers/StaticPoolPacketManager.cpp
+    # Advert app_data encode/decode, so SimNode emits and reads the same
+    # flags-prefixed format as real nodes.
+    ${MESHCORE_SRC}/helpers/AdvertDataHelpers.cpp
 )
 
 # ---------------------------------------------------------------------------
